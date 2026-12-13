@@ -154,3 +154,48 @@ node tools/verify.js <输出目录> <机器码|NONE>
 
 遗留：`cefclient.exe`（CEF 119 内嵌浏览器）在本机偶发 `0xc00000 05` 崩溃，与授权无关，
 未打补丁前的日志里就有 `cefclient.exe program startup failed`，不影响主程序功能。
+
+## 迁移到另一台电脑
+
+### 前提
+
+补丁偏移与**版本强绑定**，只适用于 `V2.1.7.2`（见 `Resources\Data\vercfg.ini` 的 `VER_INFO`）。
+
+### 步骤
+
+1. 新电脑安装**官方同版本** LaserMaker（2.1.7.2）。不要直接拷整个安装目录，缺注册表项和驱动。
+2. 把仓库整个拷过去（至少 `License.patched.dll`、`license-out\`、`tools\`、`backup\`）。
+3. **管理员**运行：
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File tools\install.ps1 -InstallDir "C:\Program Files\LaserMaker2"
+   ```
+   脚本会依次：校验版本 → 结束进程 → 备份当前 `License.dll` → 清理旧授权残留 → 安装补丁 DLL → 写入授权文件。
+4. 启动软件，`设置 → 授权码` 应显示「已激活」。
+
+### 旧破解残留需要清掉的位置
+
+```
+<安装目录>\Resources\License\license.txt
+<安装目录>\Resources\License\signature.txt
+<安装目录>\Resources\license.txt          (另一个读取位置)
+<安装目录>\Resources\signature.txt
+C:\LaserMaker\Trial\license.txt            (试用位)
+C:\LaserMaker\Trial\signature.txt
+%LOCALAPPDATA%\LaserMaker\Gis\gis.txt
+%LOCALAPPDATA%\LaserMaker\Gis\license.txt
+%LOCALAPPDATA%\LaserMaker\Gis\signature.txt
+%LOCALAPPDATA%\LaserMaker\Data\UserParam.ini   (导出次数计数，加密存储)
+```
+
+`install.ps1` 已包含这些清理（`-KeepResidue` 可跳过）。
+
+### 换版本怎么办
+
+```powershell
+# 用新版安装目录里的原始 DLL 覆盖备份
+Copy-Item "C:\Program Files\LaserMaker2\Bin\License.dll" backup\Bin\License.dll -Force
+node tools\patch.js          # 会校验每处原始字节，对不上会直接报错
+```
+
+`patch.js` 对每条补丁都做原始字节断言，版本不匹配时会立刻失败而不是产出坏 DLL。
+若断言失败，说明该版本函数偏移变了，需要重新用 `dumpfn.js` 定位。
