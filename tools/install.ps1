@@ -1,7 +1,16 @@
-# Deploy the patched License.dll + generated license to a LaserMaker install.
+# Deploy all patched binaries + generated license to a LaserMaker install.
 # Run as Administrator. Safe to re-run.
 #
 #   powershell -ExecutionPolicy Bypass -File install.ps1 -InstallDir "C:\Program Files\LaserMaker2"
+#
+# Patches applied (all rebuilt from backup\Bin, version-locked to V2.1.7.2):
+#   Bin\License.dll        license parsing / IsActivated / SelfTest
+#   Bin\Canvas.dll         dongle check (simulation)
+#   Bin\LaserMaker.exe     export status word + update dialog widgets
+#   Bin\UserMgr.dll        license page action buttons
+#   Bin\AutoUpgrade.exe    startup update prompt
+#   Bin\license.txt        read by License.dll (baseDir is Bin)
+#   Bin\signature.txt      read by License.dll SelfTest
 
 param(
   [string]$InstallDir = "D:\Program Files\LaserMaker2",
@@ -10,22 +19,31 @@ param(
 
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
-$patched = Join-Path $repo "License.patched.dll"
-$licTxt  = Join-Path $repo "license-out\license.txt"
-$sigTxt  = Join-Path $repo "license-out\signature.txt"
+$bin  = Join-Path $InstallDir "Bin"
+$res  = Join-Path $InstallDir "Resources"
 
 function Fail($msg) { Write-Host "[x] $msg" -ForegroundColor Red; exit 1 }
 function Ok($msg)   { Write-Host "[+] $msg" -ForegroundColor Green }
 function Info($msg) { Write-Host "[i] $msg" }
 
 # --- 0. sanity -------------------------------------------------------------
-foreach ($f in @($patched, $licTxt, $sigTxt)) {
-  if (-not (Test-Path $f)) { Fail "missing file: $f" }
+$artifacts = @(
+  @{ Src = "License.patched.dll";     Dst = (Join-Path $bin "License.dll") },
+  @{ Src = "Canvas.patched.dll";      Dst = (Join-Path $bin "Canvas.dll") },
+  @{ Src = "LaserMaker.patched.exe";  Dst = (Join-Path $bin "LaserMaker.exe") },
+  @{ Src = "UserMgr.patched.dll";     Dst = (Join-Path $bin "UserMgr.dll") },
+  @{ Src = "AutoUpgrade.patched.exe"; Dst = (Join-Path $bin "AutoUpgrade.exe") }
+)
+foreach ($a in $artifacts) {
+  $p = Join-Path $repo $a.Src
+  if (-not (Test-Path $p)) { Fail "missing artifact: $p (run the patch-*.js scripts first)" }
 }
-$bin = Join-Path $InstallDir "Bin"
-$res = Join-Path $InstallDir "Resources"
-$dll = Join-Path $bin "License.dll"
-if (-not (Test-Path $dll)) { Fail "not a LaserMaker install: $dll" }
+$licTxt = Join-Path $repo "license-out\license.txt"
+$sigTxt = Join-Path $repo "license-out\signature.txt"
+foreach ($f in @($licTxt, $sigTxt)) {
+  if (-not (Test-Path $f)) { Fail "missing file: $f (run tools\keygen.js first)" }
+}
+if (-not (Test-Path (Join-Path $bin "License.dll"))) { Fail "not a LaserMaker install: $bin" }
 
 # --- 1. version gate -------------------------------------------------------
 $vercfg = Join-Path $res "Data\vercfg.ini"
@@ -37,37 +55,40 @@ if (Test-Path $vercfg) {
 Info "detected version: $ver"
 if ($ver -ne "V2.1.7.2") {
   Write-Host "[!] patch offsets were derived from V2.1.7.2." -ForegroundColor Yellow
-  Write-Host "    For another build: copy that build's License.dll to backup\Bin\License.dll," -ForegroundColor Yellow
-  Write-Host "    run 'node tools\patch.js', then re-run this script." -ForegroundColor Yellow
+  Write-Host "    For another build: copy that build's files to backup\Bin\," -ForegroundColor Yellow
+  Write-Host "    run the patch-*.js scripts, then re-run this script." -ForegroundColor Yellow
   $ans = Read-Host "continue anyway? (y/N)"
   if ($ans -ne "y") { exit 1 }
 }
 
 # --- 2. stop processes -----------------------------------------------------
-Get-Process LaserMaker, CilMonitor, LaserMakerMonitor, SendPost -ErrorAction SilentlyContinue |
+Get-Process LaserMaker, CilMonitor, LaserMakerMonitor, AutoUpgrade, SendPost -ErrorAction SilentlyContinue |
   Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 2
 
-# --- 3. back up whatever License.dll is currently there --------------------
+# --- 3. back up whatever is currently installed ----------------------------
 $backupDir = Join-Path $repo "backup\Bin"
 New-Item -ItemType Directory -Force -Path $backupDir | Out-Null
-$backupDll = Join-Path $backupDir "License.dll"
-$curHash = (Get-FileHash $dll).Hash
-$patHash = (Get-FileHash $patched).Hash
-if ($curHash -ne $patHash) {
-  if (-not (Test-Path $backupDll)) {
-    Copy-Item $dll $backupDll -Force
-    Ok "backed up current License.dll -> backup\Bin\License.dll"
+foreach ($a in $artifacts) {
+  $name = Split-Path $a.Dst -Leaf
+  $bak  = Join-Path $backupDir $name
+  if (-not (Test-Path $a.Dst)) { continue }
+  if (Test-Path $bak) { Info "backup\$name already exists, left untouched"; continue }
+  $curHash = (Get-FileHash $a.Dst).Hash
+  $newHash = (Get-FileHash (Join-Path $repo $a.Src)).Hash
+  if ($curHash -ne $newHash) {
+    Copy-Item $a.Dst $bak -Force
+    Ok "backed up $name -> backup\Bin\$name"
   } else {
-    Info "backup\Bin\License.dll already exists, left untouched"
+    Info "$name already patched"
   }
-} else {
-  Info "License.dll already patched"
 }
 
 # --- 4. clean leftovers from previous cracks / old activations -------------
 if (-not $KeepResidue) {
   $residue = @(
+    (Join-Path $bin "license.txt"),
+    (Join-Path $bin "signature.txt"),
     (Join-Path $res "License\license.txt"),
     (Join-Path $res "License\signature.txt"),
     (Join-Path $res "license.txt"),
@@ -86,33 +107,16 @@ if (-not $KeepResidue) {
   Info "residue cleanup skipped (-KeepResidue)"
 }
 
-# --- 5. install ------------------------------------------------------------
-Copy-Item $patched $dll -Force
-Ok "installed patched License.dll"
-
-$patchedCanvas = Join-Path $repo "Canvas.patched.dll"
-$canvasDll = Join-Path $bin "Canvas.dll"
-if (Test-Path $patchedCanvas) {
-  if (Test-Path $canvasDll) {
-    $b = Join-Path $backupDir "Canvas.dll"
-    if (-not (Test-Path $b)) { Copy-Item $canvasDll $b -Force; Ok "backed up Canvas.dll" }
-  }
-  Copy-Item $patchedCanvas $canvasDll -Force
-  Ok "installed patched Canvas.dll (dongle check bypass for 仿真)"
+# --- 5. install patched binaries -------------------------------------------
+foreach ($a in $artifacts) {
+  Copy-Item (Join-Path $repo $a.Src) $a.Dst -Force
+  Ok ("installed {0}  md5 {1}" -f (Split-Path $a.Dst -Leaf), (Get-FileHash $a.Dst -Algorithm MD5).Hash)
 }
 
-$patchedCm = Join-Path $repo "CanvasMgr.patched.dll"
-$cmDll = Join-Path $bin "CanvasMgr.dll"
-if (Test-Path $patchedCm) {
-  if (Test-Path $cmDll) {
-    $b = Join-Path $backupDir "CanvasMgr.dll"
-    if (-not (Test-Path $b)) { Copy-Item $cmDll $b -Force; Ok "backed up CanvasMgr.dll" }
-  }
-  Copy-Item $patchedCm $cmDll -Force
-  Ok "installed patched CanvasMgr.dll (license status -> 2 for export)"
-}
-
+# --- 6. install license files ----------------------------------------------
+# License.dll resolves <baseDir>/license.txt where baseDir is Bin.
 $targets = @(
+  $bin,
   (Join-Path $res "License"),
   "C:\LaserMaker\Trial",
   (Join-Path $env:LOCALAPPDATA "LaserMaker\Gis")
@@ -124,5 +128,17 @@ foreach ($d in $targets) {
   Ok "license files -> $d"
 }
 
-$_ = (Get-FileHash $dll).Hash
+# --- 7. suppress the update prompt -----------------------------------------
+$pathCfg = Join-Path $res "Upgrade\PathConfig.json"
+if (Test-Path $pathCfg) {
+  try {
+    $j = Get-Content $pathCfg -Raw | ConvertFrom-Json
+    $j.skip_version = "V2.1.7"
+    $text = ($j | ConvertTo-Json -Depth 5)
+    $enc  = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($pathCfg, $text, $enc)
+    Ok "PathConfig.json skip_version = V2.1.7"
+  } catch { Info "PathConfig.json update skipped: $($_.Exception.Message)" }
+}
+
 Ok "done. start LaserMaker and check Settings -> License."
