@@ -110,14 +110,47 @@ node tools/verify.js <输出目录> <机器码|NONE>
 
 ## 补丁
 
-| 文件 | 偏移 | 原始 | 补丁 | 作用 |
-|------|------|------|------|------|
-| License.selftest.dll | 0x5090 | 40 55 53 56 | B0 01 C3 | SelfTest 恒真 |
-| License.full.dll | 0x4e50 | 40 53 56 57 | B0 01 C3 | IsActivated 恒真 |
-| License.full.dll | 0x5090 | 40 55 53 56 | B0 01 C3 | SelfTest 恒真 |
+`tools/patch.js` 从 `backup/Bin/License.dll` 生成 `License.patched.dll`，全部改动如下：
+
+| RVA | 原始 | 补丁 | 作用 |
+|------|------|------|------|
+| 0x3330 | 40 53 | 31 C0 C3 | DeleteLicenseFile 空实现，不再删除 license.txt |
+| 0x38a0 | 40 57 | 31 C0 C3 | GenLicenseFile 空实现，在线流程不再覆写 license.txt |
+| 0x4559 | E8 F2 14 00 00 | 90×5 | GetLicenseInfo 跳过内部 SetLicenseInfo 重解析 |
+| 0x4579 | 0F B6 43 18 | B0 01 90 90 | LicenseInfo.Valid 强制为 1（UI「授权码状态」） |
+| 0x4588 | 0F B6 43 19 | B0 01 90 90 | LicenseInfo.Signed 强制为 1 |
+| 0x4e50 | 40 53 | B0 01 C3 | IsActivated 恒真 |
+| 0x5090 | 40 55 | B0 01 C3 | SelfTest 恒真 |
+
+注意：`0F B6 43 xx`（movzx）是 **4 字节**，必须整条替换。按 3 字节写会留下残余字节导致
+`License.dll+0x4580` 访问冲突（表现为 SendPost.exe 崩溃 + LaserMaker 弹错误报告）。
+
+## 关键发现
+
+- UI「授权码状态」读的是 GetLicenseInfo（vtable slot 10 / 0x4520）返回结构体的 `+0x10` 字节，
+  它来自 DLL 对象的 `this+0x18`（即 blob[0] 授权类型），与 IsActivated 是两条独立路径。
+- 只补 IsActivated/SelfTest 不会改变状态显示，必须同时处理 0x4520。
+- 应用启动时会因为 SelfTest 失败走 `DeleteLicenseFile`（0x3330）把 license.txt 删掉，
+  同时在线流程会用 `GenLicenseFile`（0x38a0）把服务器返回的 hex(JSON) 写进 license.txt，
+  两个写操作都会让合法授权失效，必须一并屏蔽。
+- 进程外验证：`Init` 传入 `Resources\License` 时能正确解析出 type=1 / signed=1 / kind=3。
+
 
 ## 当前状态
 
-- 注册机生成的授权串已被原版 License.dll 正确解析（Harness 验证：type=1, signed=1, count=3, 起止时间正确，机器码匹配）。
-- 应用侧 SelfTest 仍失败：`hashInMemory`（共享内存 "LicenseMonitor"）与 `hashInSystem`（gis.txt）内容不一致，走 else 分支后 `this+0x20 == this+0x30` 判定未通过。
-- 已部署 SelfTest 补丁版 License.dll，IsActivated 不再报错，但应用运行约 15 秒后自行退出，退出原因待查（疑似授权状态触发的自保护或自动更新流程）。
+已通过，界面显示：
+
+- 授权码状态：**已激活**
+- 授权码版本：GCODE 版（来自 blob[2] = 3）
+- 还剩余：26681 天的更新（对应 2099-12-31 到期）
+- 剩余激活次数：1
+
+验证依据：
+
+- `Init` 传入 `Resources\License` 时解析出 `type=1 / signed=1 / kind=3`（授权串本身合法）
+- 应用启动日志中 `Check key failed` 出现次数为 0
+- `SendPost.exe` 单独运行不再崩溃
+- 授权文件不再被删除或覆写
+
+遗留：`cefclient.exe`（CEF 119 内嵌浏览器）在本机偶发 `0xc00000 05` 崩溃，与授权无关，
+未打补丁前的日志里就有 `cefclient.exe program startup failed`，不影响主程序功能。
