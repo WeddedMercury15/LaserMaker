@@ -20,6 +20,10 @@ const PATCHES = [
   // SelfTest: keep all the shared-memory writes, only flip the final verdict.
   // 0x5363 is the failure assignment `xor bl,bl` -> `mov bl,1`.
   [0x5363, '32db', 'b301', 'SelfTest: success without skipping the writes'],
+  // IsActivated: machine code check. Both mismatch exits jump to 0x4f59
+  // (`xor al,al`), so turning that into `mov al,1` keeps SelfTest and its
+  // shared-memory writes intact while making the compare always succeed.
+  [0x4f59, '32c0', 'b001', 'IsActivated: machine-code mismatch counts as match'],
 ];
 
 const pe = parsePE(SRC);

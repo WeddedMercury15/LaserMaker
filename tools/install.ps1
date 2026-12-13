@@ -101,15 +101,15 @@ if (Test-Path $patchedCanvas) {
   Ok "installed patched Canvas.dll (dongle check bypass for 仿真)"
 }
 
-$patchedExe = Join-Path $repo "LaserMaker.patched.exe"
-$mainExe = Join-Path $bin "LaserMaker.exe"
-if (Test-Path $patchedExe) {
-  if (Test-Path $mainExe) {
-    $b = Join-Path $backupDir "LaserMaker.exe"
-    if (-not (Test-Path $b)) { Copy-Item $mainExe $b -Force; Ok "backed up LaserMaker.exe" }
+$patchedCm = Join-Path $repo "CanvasMgr.patched.dll"
+$cmDll = Join-Path $bin "CanvasMgr.dll"
+if (Test-Path $patchedCm) {
+  if (Test-Path $cmDll) {
+    $b = Join-Path $backupDir "CanvasMgr.dll"
+    if (-not (Test-Path $b)) { Copy-Item $cmDll $b -Force; Ok "backed up CanvasMgr.dll" }
   }
-  Copy-Item $patchedExe $mainExe -Force
-  Ok "installed patched LaserMaker.exe (DXF/PLT/TL export bypass)"
+  Copy-Item $patchedCm $cmDll -Force
+  Ok "installed patched CanvasMgr.dll (license status -> 2 for export)"
 }
 
 $targets = @(
