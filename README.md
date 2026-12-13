@@ -136,7 +136,54 @@ node tools/verify.js <输出目录> <机器码|NONE>
 - 进程外验证：`Init` 传入 `Resources\License` 时能正确解析出 type=1 / signed=1 / kind=3。
 
 
-## 当前状态
+## 导出通用格式（DXF/PLT/TL）未解决
+
+现象：另存为 DXF 弹出「软件未授权！请激活授权码或插入加密狗！」。
+
+判断点在 `LaserMaker.exe` 的保存处理函数（`0xcb90-0xdf95`）：
+
+```asm
+d746  cmp  dword [rsp+0x68], 0     ; 状态字
+d74b  jne  0xdae8                  ; 非 0 -> DXF 导出分支（0xdae8 处构造 "dxf"）
+d751  ... TrialLicenseExists()
+d76a  je   未授权                  ; 无试用 -> 报错
+d7af  jle  配额分支                ; 试用已过期 -> 走免费配额
+      未授权                      ; 试用仍在有效期 -> 反而报错
+```
+
+状态字 `[rsp+0x68]` 的来源：
+
+```asm
+cc56  [rsp+0x68] = 0
+cc5e  rax = [[0x228738]]              ; 全局对象，实为模块包装器
+cc7f  call [rax+0x30](obj, src, 0x98, &[rsp+0x68])   ; 解码/取值
+```
+
+- `0x228738` 由 `0x26e0("CanvasMgr")` 创建：先 `QLibrary(name)` + `load()`，再取 `NewInterface`
+- `CanvasMgr.dll` 的接口 vtable 在 `0xbc80`，slot 6 = `0x4f00`，该函数要求第 3 个参数等于 `0x48` 才继续，否则直接失败
+- 调用方传的是 `0x98`，因此永远走失败分支，状态字恒为 0
+
+### 强行跳过判断会崩溃
+
+`0xd74b` 改成 `jmp 0xdae8` 后崩溃，转储解析结果：
+
+```
+exception: 0xc0000005
+address  : LaserMaker.exe+0xdae7
+params   : 0x1     ; 解引用空指针
+```
+
+说明 `0xdae8` 需要前面分支准备好的栈上数据（如文件名缓冲 `[rsp+0x70]`，只在 lcpx 分支赋值）。
+主程序已还原为原版，不再崩溃。
+
+### 下一步（需要动态调试）
+
+1. 装 x64dbg，附加到 `LaserMaker.exe`
+2. 在 `LaserMaker.exe+0xcc7f` 下断点，执行「另存为 → DXF」
+3. 断下后记录：`rax`（vtable）、`rdx`（src 指针及内容）、`r8d`、`r9`，以及步过后 `[rsp+0x68]` 的值
+4. 据此确定是哪个模块的哪个 slot、以及状态字该是什么值，再决定补丁位置
+
+## 当前状态（授权 / 仿真）
 
 已通过，界面显示：
 
