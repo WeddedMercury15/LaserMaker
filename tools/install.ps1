@@ -90,6 +90,28 @@ if (-not $KeepResidue) {
 Copy-Item $patched $dll -Force
 Ok "installed patched License.dll"
 
+$patchedCanvas = Join-Path $repo "Canvas.patched.dll"
+$canvasDll = Join-Path $bin "Canvas.dll"
+if (Test-Path $patchedCanvas) {
+  if (Test-Path $canvasDll) {
+    $b = Join-Path $backupDir "Canvas.dll"
+    if (-not (Test-Path $b)) { Copy-Item $canvasDll $b -Force; Ok "backed up Canvas.dll" }
+  }
+  Copy-Item $patchedCanvas $canvasDll -Force
+  Ok "installed patched Canvas.dll (dongle check bypass for 仿真)"
+}
+
+$patchedExe = Join-Path $repo "LaserMaker.patched.exe"
+$mainExe = Join-Path $bin "LaserMaker.exe"
+if (Test-Path $patchedExe) {
+  if (Test-Path $mainExe) {
+    $b = Join-Path $backupDir "LaserMaker.exe"
+    if (-not (Test-Path $b)) { Copy-Item $mainExe $b -Force; Ok "backed up LaserMaker.exe" }
+  }
+  Copy-Item $patchedExe $mainExe -Force
+  Ok "installed patched LaserMaker.exe (DXF/PLT/TL export bypass)"
+}
+
 $targets = @(
   (Join-Path $res "License"),
   "C:\LaserMaker\Trial",
