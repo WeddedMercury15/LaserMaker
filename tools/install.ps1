@@ -18,6 +18,11 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+# install.bat may pass an empty string when the user just presses Enter.
+if ([string]::IsNullOrWhiteSpace($InstallDir)) { $InstallDir = "D:\Program Files\LaserMaker2" }
+$InstallDir = $InstallDir.Trim().Trim('"')
+
 $repo = Split-Path -Parent $PSScriptRoot
 $bin  = Join-Path $InstallDir "Bin"
 $res  = Join-Path $InstallDir "Resources"
@@ -43,7 +48,13 @@ $sigTxt = Join-Path $repo "license-out\signature.txt"
 foreach ($f in @($licTxt, $sigTxt)) {
   if (-not (Test-Path $f)) { Fail "missing file: $f (run tools\keygen.js first)" }
 }
-if (-not (Test-Path (Join-Path $bin "License.dll"))) { Fail "not a LaserMaker install: $bin" }
+if (-not (Test-Path (Join-Path $bin "License.dll"))) {
+  Write-Host "[x] not a LaserMaker install: $bin" -ForegroundColor Red
+  Write-Host "    Bin\License.dll not found. Pass the real install dir, e.g." -ForegroundColor Yellow
+  Write-Host "      -InstallDir `"C:\Program Files\LaserMaker2`"" -ForegroundColor Yellow
+  Write-Host "      -InstallDir `"D:\Program Files\LaserMaker2`"" -ForegroundColor Yellow
+  exit 1
+}
 
 # --- 1. version gate -------------------------------------------------------
 $vercfg = Join-Path $res "Data\vercfg.ini"
