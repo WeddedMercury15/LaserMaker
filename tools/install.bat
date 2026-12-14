@@ -1,15 +1,7 @@
 @echo off
 setlocal
-net session >nul 2>&1
-if %errorlevel% neq 0 goto ELEVATE
-goto MAIN
+cd /d "%~dp0"
 
-:ELEVATE
-echo [i] Requesting administrator rights...
-powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
-exit /b
-
-:MAIN
 set "DIR=%~1"
 if not "%DIR%"=="" goto HAVE_DIR
 echo.
@@ -21,7 +13,20 @@ set "DIR=%DIR:"=%"
 if "%DIR%"=="" set "DIR=D:\Program Files\LaserMaker2"
 echo.
 echo [i] Target: %DIR%
+
+net session >nul 2>&1
+if %errorlevel% neq 0 goto ELEVATE
+
 echo.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1" -InstallDir "%DIR%"
 echo.
 pause
+exit /b
+
+:ELEVATE
+echo [i] Requesting administrator rights - click [Yes] on the UAC prompt.
+echo.
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0elevate.ps1" -InstallDir "%DIR%"
+echo.
+pause
+exit /b

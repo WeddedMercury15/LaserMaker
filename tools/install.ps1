@@ -19,6 +19,11 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# Mirror everything to install.log so the run stays readable even if the
+# elevated window closes or scrolls away.
+$logFile = Join-Path $PSScriptRoot "install.log"
+try { Start-Transcript -LiteralPath $logFile -Force | Out-Null } catch {}
+
 # install.bat may pass an empty string when the user just presses Enter.
 if ([string]::IsNullOrWhiteSpace($InstallDir)) { $InstallDir = "D:\Program Files\LaserMaker2" }
 $InstallDir = $InstallDir.Trim().Trim('"')
@@ -27,7 +32,11 @@ $repo = Split-Path -Parent $PSScriptRoot
 $bin  = Join-Path $InstallDir "Bin"
 $res  = Join-Path $InstallDir "Resources"
 
-function Fail($msg) { Write-Host "[x] $msg" -ForegroundColor Red; exit 1 }
+function Fail($msg) {
+  Write-Host "[x] $msg" -ForegroundColor Red
+  try { Stop-Transcript | Out-Null } catch {}
+  exit 1
+}
 function Ok($msg)   { Write-Host "[+] $msg" -ForegroundColor Green }
 function Info($msg) { Write-Host "[i] $msg" }
 
@@ -53,7 +62,7 @@ if (-not (Test-Path (Join-Path $bin "License.dll"))) {
   Write-Host "    Bin\License.dll not found. Pass the real install dir, e.g." -ForegroundColor Yellow
   Write-Host "      -InstallDir `"C:\Program Files\LaserMaker2`"" -ForegroundColor Yellow
   Write-Host "      -InstallDir `"D:\Program Files\LaserMaker2`"" -ForegroundColor Yellow
-  exit 1
+  Fail "aborted: bad install dir"
 }
 
 # --- 1. version gate -------------------------------------------------------
@@ -69,7 +78,7 @@ if ($ver -ne "V2.1.7.2") {
   Write-Host "    For another build: copy that build's files to backup\Bin\," -ForegroundColor Yellow
   Write-Host "    run the patch-*.js scripts, then re-run this script." -ForegroundColor Yellow
   $ans = Read-Host "continue anyway? (y/N)"
-  if ($ans -ne "y") { exit 1 }
+  if ($ans -ne "y") { Fail "aborted by user" }
 }
 
 # --- 2. stop processes -----------------------------------------------------
@@ -153,3 +162,4 @@ if (Test-Path $pathCfg) {
 }
 
 Ok "done. start LaserMaker and check Settings -> License."
+try { Stop-Transcript | Out-Null } catch {}
